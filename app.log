@@ -1,0 +1,18 @@
+[2026-02-11 16:05:39 -0500] [3228] [INFO] Starting gunicorn 25.0.3
+[2026-02-11 16:05:39 -0500] [3228] [INFO] Listening at: http://0.0.0.0:5000 (3228)
+[2026-02-11 16:05:39 -0500] [3228] [INFO] Using worker: sync
+[2026-02-11 16:05:39 -0500] [3229] [INFO] Booting worker with pid: 3229
+INFO:app:Creating database tables...
+INFO:app:Database tables created successfully.
+DEBUG:ai_engine:Generating real AI response for: هالو
+DEBUG:urllib3.connectionpool:Starting new HTTPS connection (1): generativelanguage.googleapis.com:443
+DEBUG:urllib3.connectionpool:https://generativelanguage.googleapis.com:443 "POST /v1/models/gemini-2.5-flash:generateContent?key=AIzaSyAAtQ09n5DxUotf9jT0I5Ty76ae69vJtXg HTTP/1.1" 200 None
+INFO:ai_engine:Successfully generated AI response from Gemini.
+DEBUG:ai_engine:Generating real AI response for: هل يمكنك ان تفصل لي خدمات بنك الامل
+DEBUG:urllib3.connectionpool:Starting new HTTPS connection (1): generativelanguage.googleapis.com:443
+DEBUG:urllib3.connectionpool:https://generativelanguage.googleapis.com:443 "POST /v1/models/gemini-2.5-flash:generateContent?key=AIzaSyAAtQ09n5DxUotf9jT0I5Ty76ae69vJtXg HTTP/1.1" 200 None
+INFO:ai_engine:Successfully generated AI response from Gemini.
+DEBUG:ai_engine:Generating real AI response for: هل يوجد رقم هاتف
+DEBUG:urllib3.connectionpool:Starting new HTTPS connection (1): generativelanguage.googleapis.com:443
+DEBUG:urllib3.connectionpool:https://generativelanguage.googleapis.com:443 "POST /v1/models/gemini-2.5-flash:generateContent?key=AIzaSyAAtQ09n5DxUotf9jT0I5Ty76ae69vJtXg HTTP/1.1" 200 None
+INFO:ai_engine:Successfully generated AI response from Gemini.
