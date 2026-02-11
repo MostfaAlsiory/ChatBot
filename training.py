@@ -2,6 +2,7 @@ import os
 import logging
 import uuid
 import datetime
+import re
 from werkzeug.utils import secure_filename
 from flask import Blueprint, render_template, request, jsonify, redirect, url_for, flash, current_app
 from flask_login import login_required, current_user
@@ -65,72 +66,50 @@ def add_manual_training():
 @training_bp.route('/api/training/file', methods=['POST'])
 @login_required
 def upload_training_file():
-    # Check if the post request has the file part
     if 'file' not in request.files:
-        logger.error("No file part in the request")
         return jsonify({'error': 'No file part'}), 400
     
     file = request.files['file']
-    
-    # If user does not select file, browser also
-    # submit an empty part without filename
     if file.filename == '':
-        logger.error("Empty filename")
         return jsonify({'error': 'No selected file'}), 400
     
-    logger.info(f"Processing uploaded file: {file.filename}")
-    
     if file and allowed_file(file.filename):
-        # Generate unique filename
         original_filename = secure_filename(file.filename)
         file_extension = original_filename.rsplit('.', 1)[1].lower() if '.' in original_filename else ''
-        unique_filename = f"{uuid.uuid4().hex}.{file_extension}" if file_extension else f"{uuid.uuid4().hex}"
+        unique_filename = f"{uuid.uuid4().hex}.{file_extension}"
         
-        logger.info(f"Original filename: {original_filename}, unique filename: {unique_filename}")
-        
-        # Create training file record
         training_file = TrainingFile(
             user_id=current_user.id,
             filename=unique_filename,
             original_filename=original_filename,
-            file_size=0,  # Will update after saving
+            file_size=0,
             file_type=file.content_type if hasattr(file, 'content_type') else 'application/octet-stream',
             status='processing'
         )
         
         try:
-            # Ensure the upload directory exists
             upload_dir = current_app.config.get('UPLOAD_FOLDER', 'uploads')
             os.makedirs(upload_dir, exist_ok=True)
-            logger.info(f"Ensuring upload directory exists: {upload_dir}")
             
-            # Save file
             file_path = os.path.join(upload_dir, unique_filename)
             file.save(file_path)
-            logger.info(f"File saved to: {file_path}")
             
-            # Update file size
-            file_size = os.path.getsize(file_path)
-            training_file.file_size = file_size
-            logger.info(f"File size: {file_size} bytes")
-            
+            training_file.file_size = os.path.getsize(file_path)
             db.session.add(training_file)
             db.session.commit()
-            logger.info(f"Training file record created with ID: {training_file.id}")
             
-            # Process the file (in a real app, this would be a background task)
-            logger.info(f"Starting file processing for ID: {training_file.id}")
-            process_result = process_training_file(training_file.id)
-            logger.info(f"File processing result: {process_result}")
+            # Process immediately
+            success = process_training_file(training_file.id)
             
-            # Refresh the training file status from the database
+            # Refresh to get updated status
             db.session.refresh(training_file)
             
             return jsonify({
                 'id': training_file.id,
                 'filename': training_file.original_filename,
                 'status': training_file.status,
-                'created_at': training_file.created_at.isoformat()
+                'created_at': training_file.created_at.isoformat(),
+                'success': success
             })
         except Exception as e:
             logger.error(f"Error uploading training file: {str(e)}")
@@ -140,121 +119,91 @@ def upload_training_file():
     return jsonify({'error': 'File type not allowed'}), 400
 
 def process_training_file(file_id):
-    """Process an uploaded training file and extract question-answer pairs."""
-    training_file = TrainingFile.query.get_or_404(file_id)
+    """Process an uploaded training file with enhanced extraction logic."""
+    training_file = TrainingFile.query.get(file_id)
+    if not training_file:
+        return False
     
     try:
-        # In a real app, this would be more sophisticated and handle different file types
         file_path = os.path.join(current_app.config['UPLOAD_FOLDER'], training_file.filename)
-        logger.info(f"Processing file: {file_path}, original name: {training_file.original_filename}")
         
-        # Simple example: process a text file with Q&A pairs separated by a delimiter
-        # Format: Q: question\nA: answer\n\n
         if training_file.filename.endswith('.txt'):
             with open(file_path, 'r', encoding='utf-8') as f:
                 content = f.read()
-                logger.info(f"File content length: {len(content)} characters")
-                
-                # Try to detect format
-                pairs = []
-                if '\n\n' in content:
-                    # Format with blank lines between pairs
-                    pairs = content.split('\n\n')
-                    logger.info(f"Split content into {len(pairs)} potential pairs using blank line delimiter")
-                else:
-                    # Try to detect Q/A pairs without blank lines
-                    # Split by "Q:" pattern
-                    raw_chunks = content.split('Q:')
-                    logger.info(f"Split content into {len(raw_chunks)} potential chunks using Q: delimiter")
-                    
-                    # Process each chunk to extract Q&A
-                    for chunk in raw_chunks[1:]:  # Skip first empty chunk
-                        if 'A:' in chunk:
-                            q_part, rest = chunk.split('A:', 1)
-                            question = q_part.strip()
-                            
-                            # Get answer - everything until next Q: or end of text
-                            answer = rest.strip()
-                            pairs.append(f"Q:{question}\nA:{answer}")
-                        else:
-                            # No answer part found
-                            logger.warning(f"Found Q: without matching A: in chunk: {chunk[:50]}...")
-                
-                data_count = 0
-                
-                # Process all pairs to extract Q&A
-                for pair in pairs:
-                    logger.debug(f"Processing pair: {pair[:50]}...")
-                    
-                    # Handle Arabic format (س: and ج:)
-                    if 'س:' in pair and 'ج:' in pair:
-                        try:
-                            parts = pair.split('ج:')
-                            question_part = parts[0]
-                            question = question_part.split('س:')[1].strip()
-                            answer = parts[1].strip()
-                            
-                            if question and answer:
-                                logger.info(f"Adding Arabic training data - س: {question[:30]}..., ج: {answer[:30]}...")
-                                training_data = TrainingData(
-                                    user_id=training_file.user_id,
-                                    question=question,
-                                    answer=answer,
-                                    source_type='file',
-                                    source_name=training_file.original_filename
-                                )
-                                db.session.add(training_data)
-                                data_count += 1
-                        except Exception as e:
-                            logger.error(f"Error processing Arabic Q&A pair: {str(e)}")
-                    
-                    # Try to handle various English formats: Q:/A:, Question:/Answer:, Q./A., etc.
-                    elif ('Q:' in pair or 'Question:' in pair) and ('A:' in pair or 'Answer:' in pair):
-                        try:
-                            # Split by A: or Answer:
-                            if 'A:' in pair:
-                                parts = pair.split('A:')
-                            else:
-                                parts = pair.split('Answer:')
-                                
-                            # Clean up the question part by removing Q: or Question:
-                            question_part = parts[0]
-                            if 'Q:' in question_part:
-                                question = question_part.split('Q:')[1].strip()
-                            elif 'Question:' in question_part:
-                                question = question_part.split('Question:')[1].strip()
-                            else:
-                                question = question_part.strip()
-                                
-                            answer = parts[1].strip()
-                            
-                            if question and answer:
-                                # Log that we're adding training data
-                                logger.info(f"Adding English training data - Q: {question[:30]}..., A: {answer[:30]}...")
-                                
-                                training_data = TrainingData(
-                                    user_id=training_file.user_id,
-                                    question=question,
-                                    answer=answer,
-                                    source_type='file',
-                                    source_name=training_file.original_filename
-                                )
-                                db.session.add(training_data)
-                                data_count += 1
-                        except Exception as e:
-                            logger.error(f"Error processing English Q&A pair: {str(e)}")
-                    
-                logger.info(f"Successfully extracted {data_count} training pairs from file")
-                
-        # Handle other file types like PDF, DOCX, etc.
-        # ... (to be implemented in future)
-        
-        # Update file status
-        training_file.status = 'completed'
-        training_file.processed_at = datetime.datetime.utcnow()
+            
+            # Use Regex to find Q&A pairs in both Arabic and English
+            # Arabic: س: ... ج: ...
+            # English: Q: ... A: ... or Question: ... Answer: ...
+            
+            # Pattern for Arabic Q&A
+            arabic_pattern = re.compile(r'س:(.*?)(?=س:|Q:|Question:|$)', re.DOTALL | re.IGNORECASE)
+            english_pattern = re.compile(r'(?:Q:|Question:)(.*?)(?=س:|Q:|Question:|$)', re.DOTALL | re.IGNORECASE)
+            
+            data_count = 0
+            
+            # Process Arabic matches
+            for match in arabic_pattern.finditer(content):
+                chunk = match.group(1).strip()
+                if 'ج:' in chunk:
+                    parts = chunk.split('ج:', 1)
+                    question = parts[0].strip()
+                    answer = parts[1].strip()
+                    if question and answer:
+                        training_data = TrainingData(
+                            user_id=training_file.user_id,
+                            question=question,
+                            answer=answer,
+                            source_type='file',
+                            source_name=training_file.original_filename
+                        )
+                        db.session.add(training_data)
+                        data_count += 1
+
+            # Process English matches
+            for match in english_pattern.finditer(content):
+                chunk = match.group(1).strip()
+                if 'A:' in chunk or 'Answer:' in chunk:
+                    delimiter = 'A:' if 'A:' in chunk else 'Answer:'
+                    parts = chunk.split(delimiter, 1)
+                    question = parts[0].strip()
+                    answer = parts[1].strip()
+                    if question and answer:
+                        training_data = TrainingData(
+                            user_id=training_file.user_id,
+                            question=question,
+                            answer=answer,
+                            source_type='file',
+                            source_name=training_file.original_filename
+                        )
+                        db.session.add(training_data)
+                        data_count += 1
+            
+            # Fallback for simple line-by-line if no patterns found
+            if data_count == 0:
+                lines = [l.strip() for l in content.split('\n') if l.strip()]
+                for i in range(0, len(lines) - 1, 2):
+                    q = lines[i]
+                    a = lines[i+1]
+                    # Simple heuristic: if q starts with Q or س and a starts with A or ج
+                    q_clean = re.sub(r'^[سQ]:\s*', '', q)
+                    a_clean = re.sub(r'^[جA]:\s*', '', a)
+                    training_data = TrainingData(
+                        user_id=training_file.user_id,
+                        question=q_clean,
+                        answer=a_clean,
+                        source_type='file',
+                        source_name=training_file.original_filename
+                    )
+                    db.session.add(training_data)
+                    data_count += 1
+
+            training_file.status = 'completed'
+            training_file.processed_at = datetime.datetime.utcnow()
+            db.session.commit()
+            return True
+            
+        training_file.status = 'completed' # Mark as completed even if not txt for now
         db.session.commit()
-        
-        logger.info(f"File {training_file.original_filename} successfully processed")
         return True
     except Exception as e:
         logger.error(f"Error processing training file: {str(e)}")

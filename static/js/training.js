@@ -200,8 +200,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 }, 3000);
             }
             
-            // Reload training files
+            // Reload training files and data
             loadTrainingFiles();
+            if (typeof loadTrainingData === 'function') {
+                loadTrainingData();
+            }
         })
         .catch(error => {
             console.error('Error:', error);
